@@ -493,7 +493,10 @@ function renderInbox() {
           )
           .join('')}
       </div>
-      <button class="btn btn-secondary btn-sm" id="inboxSimBtn">+ Simulate incoming</button>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        ${app.state.liveConnections?.hasTelegramToken ? '<button class="btn btn-primary btn-sm" id="inboxTgSyncBtn">Sync Telegram</button>' : ''}
+        <button class="btn btn-secondary btn-sm" id="inboxSimBtn">+ Simulate incoming</button>
+      </div>
     </div>
 
     <div class="inbox-list">
@@ -1018,6 +1021,58 @@ function renderPermissions() {
       </div>
     </div>
 
+    <div class="card section-gap" id="connectRealCard">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">Connect Real Accounts (Switch Demo → Live)</h2>
+          <p class="card-desc">Credentials entered here stay strictly in your device’s local storage and are never uploaded to GitHub.</p>
+        </div>
+        <button class="btn btn-secondary btn-sm" id="clearLiveCfgBtn" type="button">Clear Saved Keys</button>
+      </div>
+      <div class="playlist-grid">
+        <div style="border:1px solid var(--border);border-radius:var(--radius-md);padding:14px">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+            <div class="pl-info">${plBadge('telegram', true)}<strong>Telegram Live (Direct)</strong></div>
+            <span class="pl-mode ${app.state.liveConnections?.hasTelegramToken ? 'live' : ''}">${app.state.liveConnections?.hasTelegramToken ? 'LIVE' : 'DEMO'}</span>
+          </div>
+          <p class="subtle" style="margin:0 0 10px">Message <strong>@BotFather</strong> → <code>/newbot</code>, paste your token below. Works instantly without a server!</p>
+          <form id="tgConnectForm" class="form-stack">
+            <input type="password" name="telegramToken" placeholder="${app.state.liveConnections?.hasTelegramToken ? 'Token saved (paste to replace)' : 'Bot Token (123456:ABC...)'}" autocomplete="off" />
+            <input type="text" name="telegramChatId" value="${esc(app.state.liveConnections?.telegramChatId || '')}" placeholder="Chat ID (optional — auto-detected on Sync)" />
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button type="submit" class="btn btn-primary btn-sm">Connect &amp; Test</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="tgSyncBtn">Pull Live Inbox</button>
+            </div>
+          </form>
+        </div>
+
+        <div style="border:1px solid var(--border);border-radius:var(--radius-md);padding:14px">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+            <strong>Gemini AI Personal Chat</strong>
+            <span class="pl-mode ${app.state.liveConnections?.hasGeminiKey ? 'live' : ''}">${app.state.liveConnections?.hasGeminiKey ? 'LIVE' : 'LOCAL'}</span>
+          </div>
+          <p class="subtle" style="margin:0 0 10px">Powers real AI replies inside Personal Chat (get a free key at Google AI Studio).</p>
+          <form id="geminiConnectForm" class="form-stack">
+            <input type="password" name="geminiKey" placeholder="${app.state.liveConnections?.hasGeminiKey ? 'Key saved (paste to replace)' : 'AIza... Gemini API Key'}" autocomplete="off" />
+            <button type="submit" class="btn btn-primary btn-sm">Connect &amp; Test Gemini</button>
+          </form>
+        </div>
+
+        <div style="border:1px solid var(--border);border-radius:var(--radius-md);padding:14px;grid-column:1 / -1">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+            <strong>Live Backend Server URL (All 6 Platforms 24/7)</strong>
+            <span class="pl-mode ${app.state.liveConnections?.serverUrl ? 'live' : ''}">${app.state.liveConnections?.serverUrl ? 'CONNECTED' : 'STANDALONE'}</span>
+          </div>
+          <p class="subtle" style="margin:0 0 10px">For live <strong>WhatsApp Business, Instagram, Facebook Page, YouTube &amp; YouTube Music</strong> webhooks, deploy the included <code>server/</code> folder (one-click <code>render.yaml</code> blueprint in your GitHub repo) and paste its HTTPS URL here.</p>
+          <form id="serverConnectForm" style="display:flex;gap:8px;flex-wrap:wrap">
+            <input type="text" name="serverUrl" value="${esc(app.state.liveConnections?.serverUrl || '')}" placeholder="https://relay-social-agent.onrender.com" style="flex:2;min-width:220px" />
+            <input type="password" name="adminToken" placeholder="Admin token (optional)" style="flex:1;min-width:140px" />
+            <button type="submit" class="btn btn-primary btn-sm">Connect Backend</button>
+          </form>
+        </div>
+      </div>
+    </div>
+
     <div class="card section-gap">
       <div class="card-header">
         <div>
@@ -1128,6 +1183,58 @@ function bindViewEvents() {
 
   document.getElementById('safetyKillSwitchBtn')?.addEventListener('click', () => {
     toggleKillSwitch(!app.state.agent.enabled, 'Safety room master switch');
+  });
+
+  document.getElementById('tgConnectForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    try {
+      const r = await api('/api/connections/telegram/test', {
+        method: 'POST',
+        body: JSON.stringify({ telegramToken: fd.get('telegramToken'), telegramChatId: fd.get('telegramChatId') }),
+      });
+      await refreshState(true);
+      toast(`Telegram connected LIVE (${r.bot})!`);
+    } catch (err) { toast(err.message, 'danger'); }
+  });
+
+  const runTgSync = async () => {
+    try {
+      const r = await api('/api/connections/telegram/sync', { method: 'POST', body: '{}' });
+      await refreshState(true);
+      toast(r.added > 0 ? `Pulled ${r.added} real Telegram message(s)!` : 'Synced — no new Telegram messages yet.');
+    } catch (err) { toast(err.message, 'danger'); }
+  };
+  document.getElementById('tgSyncBtn')?.addEventListener('click', runTgSync);
+  document.getElementById('inboxTgSyncBtn')?.addEventListener('click', runTgSync);
+
+  document.getElementById('geminiConnectForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    try {
+      await api('/api/connections/gemini/test', { method: 'POST', body: JSON.stringify({ geminiKey: fd.get('geminiKey') }) });
+      await refreshState(true);
+      toast('Gemini AI connected LIVE for Personal Chat!');
+    } catch (err) { toast(err.message, 'danger'); }
+  });
+
+  document.getElementById('serverConnectForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    try {
+      await api('/api/connections/server/test', {
+        method: 'POST',
+        body: JSON.stringify({ serverUrl: fd.get('serverUrl'), adminToken: fd.get('adminToken') }),
+      });
+      await refreshState(true);
+      toast('Connected to live Relay backend!');
+    } catch (err) { toast(err.message, 'danger'); }
+  });
+
+  document.getElementById('clearLiveCfgBtn')?.addEventListener('click', async () => {
+    await api('/api/connections/clear', { method: 'POST', body: '{}' });
+    await refreshState(true);
+    toast('Cleared local API keys — back in Demo Mode.');
   });
 
   document.getElementById('resetDemoBtn')?.addEventListener('click', async () => {

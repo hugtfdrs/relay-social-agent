@@ -167,10 +167,190 @@
   };
 
   // Intercept /api/* fetch calls for standalone on-device operation
+
+  // ── Live Local Credentials (stored ONLY on your device in localStorage) ─────
+  const CFG_KEY = 'relay_live_cfg_v1';
+  function loadCfg() {
+    try { return JSON.parse(localStorage.getItem(CFG_KEY) || '{}') || {}; } catch { return {}; }
+  }
+  function saveCfg(next) {
+    try { localStorage.setItem(CFG_KEY, JSON.stringify(next)); } catch {}
+  }
+  function maskedCfg() {
+    const c = loadCfg();
+    return {
+      serverUrl: c.serverUrl || '',
+      hasAdminToken: Boolean(c.adminToken),
+      hasTelegramToken: Boolean(c.telegramToken),
+      telegramChatId: c.telegramChatId || '',
+      telegramBotUsername: c.telegramBotUsername || '',
+      hasGeminiKey: Boolean(c.geminiKey),
+      geminiModel: c.geminiModel || 'gemini-2.5-flash',
+    };
+  }
+  async function tgLiveSend(text) {
+    const c = loadCfg();
+    if (!c.telegramToken || !c.telegramChatId) return null;
+    const res = await origFetch(`https://api.telegram.org/bot${c.telegramToken}/sendMessage`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ chat_id: c.telegramChatId, text }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) throw new Error(data.description || `Telegram HTTP ${res.status}`);
+    return data.result;
+  }
+  async function geminiLiveChat(userText) {
+    const c = loadCfg();
+    if (!c.geminiKey) return null;
+    const model = c.geminiModel || 'gemini-2.5-flash';
+    const sys = `You are Relay, a concise helpful personal social media autopilot assistant. Live status: enabled=${state.agent.enabled}, mode=${state.agent.mode}, pendingInbox=${state.inbox.filter((m) => m.status === 'pending_approval').length}, playlists=${state.playlists.length}.`;
+    const res = await origFetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(c.geminiKey)}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: `${sys}\n\nUser: ${userText}` }] }] }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error?.message || `Gemini HTTP ${res.status}`);
+    return data.candidates?.[0]?.content?.parts?.[0]?.text || null;
+  }
+
   const origFetch = window.fetch.bind(window);
   window.fetch = async function (input, init = {}) {
     const url = typeof input === 'string' ? input : input.url;
     if (!url.startsWith('/api/')) return origFetch(input, init);
+
+    const cfgNow = loadCfg();
+    // Always handle local connection-management routes locally
+    if (url === '/api/connections' && (init.method || 'GET').toUpperCase() === 'GET') {
+      return jsonResp({ ok: true, connections: maskedCfg() });
+    }
+    if (url === '/api/connections' && (init.method || 'GET').toUpperCase() === 'POST') {
+      const b = init.body ? JSON.parse(init.body) : {};
+      const cur = loadCfg();
+      if (typeof b.serverUrl === 'string') cur.serverUrl = b.serverUrl.trim().replace(/\/$/, '');
+      if (typeof b.adminToken === 'string' && b.adminToken.trim()) cur.adminToken = b.adminToken.trim();
+      if (typeof b.telegramToken === 'string' && b.telegramToken.trim()) cur.telegramToken = b.telegramToken.trim();
+      if (typeof b.telegramChatId === 'string') cur.telegramChatId = b.telegramChatId.trim();
+      if (typeof b.geminiKey === 'string' && b.geminiKey.trim()) cur.geminiKey = b.geminiKey.trim();
+      if (typeof b.geminiModel === 'string' && b.geminiModel.trim()) cur.geminiModel = b.geminiModel.trim();
+      saveCfg(cur);
+      return jsonResp({ ok: true, connections: maskedCfg() });
+    }
+    if (url === '/api/connections/clear' && (init.method || 'GET').toUpperCase() === 'POST') {
+      saveCfg({});
+      return jsonResp({ ok: true, connections: maskedCfg() });
+    }
+    if (url === '/api/connections/telegram/test' && (init.method || 'GET').toUpperCase() === 'POST') {
+      try {
+        const b = init.body ? JSON.parse(init.body) : {};
+        const cur = loadCfg();
+        const tok = (b.telegramToken || cur.telegramToken || '').trim();
+        const cid = (b.telegramChatId || cur.telegramChatId || '').trim();
+        if (!tok) return jsonResp({ error: 'Paste your Telegram Bot Token from @BotFather first.' }, 400);
+        const r = await origFetch(`https://api.telegram.org/bot${tok}/getMe`);
+        const d = await r.json();
+        if (!r.ok || !d.ok) return jsonResp({ error: d.description || 'Invalid Telegram bot token.' }, 400);
+        cur.telegramToken = tok;
+        cur.telegramBotUsername = '@' + (d.result.username || 'bot');
+        if (cid) cur.telegramChatId = cid;
+        saveCfg(cur);
+        // Send a quick confirmation message if Chat ID is provided
+        if (cid) {
+          await origFetch(`https://api.telegram.org/bot${tok}/sendMessage`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ chat_id: cid, text: `Relay connected live! Bot: ${cur.telegramBotUsername}.` }),
+          }).catch(() => {});
+        }
+        return jsonResp({ ok: true, bot: cur.telegramBotUsername, connections: maskedCfg() });
+      } catch (e) {
+        return jsonResp({ error: e.message || 'Could not reach api.telegram.org' }, 500);
+      }
+    }
+    if (url === '/api/connections/telegram/sync' && (init.method || 'GET').toUpperCase() === 'POST') {
+      try {
+        const cur = loadCfg();
+        if (!cur.telegramToken) return jsonResp({ error: 'Connect Telegram Bot Token first.' }, 400);
+        const r = await origFetch(`https://api.telegram.org/bot${cur.telegramToken}/getUpdates?limit=20`);
+        const d = await r.json();
+        if (!r.ok || !d.ok) return jsonResp({ error: d.description || 'Failed to read Telegram updates.' }, 400);
+        let added = 0;
+        let detectedChatId = cur.telegramChatId || '';
+        for (const u of d.result || []) {
+          const m = u.message || u.channel_post;
+          if (!m || !m.text) continue;
+          const id = 'tg_' + m.message_id;
+          if (!detectedChatId && m.chat?.id) detectedChatId = String(m.chat.id);
+          if (!state.inbox.some((x) => x.id === id)) {
+            state.inbox.unshift({
+              id,
+              platform: 'telegram',
+              type: 'dm',
+              sender: m.from?.first_name || m.chat?.title || 'Telegram User',
+              handle: m.from?.username ? '@' + m.from.username : String(m.chat?.id || ''),
+              chatId: String(m.chat?.id || ''),
+              text: m.text,
+              receivedAt: new Date((m.date || Date.now() / 1000) * 1000).toISOString(),
+              read: false,
+              status: 'pending_approval',
+              intent: 'live_telegram',
+              confidence: 1,
+              suggestedReply: '',
+              replySent: null,
+            });
+            added += 1;
+          }
+        }
+        if (detectedChatId && !cur.telegramChatId) {
+          cur.telegramChatId = detectedChatId;
+          saveCfg(cur);
+        }
+        save();
+        return jsonResp({ ok: true, added, detectedChatId, connections: maskedCfg() });
+      } catch (e) {
+        return jsonResp({ error: e.message || 'Telegram sync failed.' }, 500);
+      }
+    }
+    if (url === '/api/connections/gemini/test' && (init.method || 'GET').toUpperCase() === 'POST') {
+      try {
+        const b = init.body ? JSON.parse(init.body) : {};
+        const cur = loadCfg();
+        const key = (b.geminiKey || cur.geminiKey || '').trim();
+        if (!key) return jsonResp({ error: 'Paste your Gemini API key first.' }, 400);
+        cur.geminiKey = key;
+        if (b.geminiModel) cur.geminiModel = b.geminiModel;
+        saveCfg(cur);
+        const reply = await geminiLiveChat('Reply with exactly: Connected.');
+        return jsonResp({ ok: true, reply, connections: maskedCfg() });
+      } catch (e) {
+        return jsonResp({ error: e.message || 'Gemini API key check failed.' }, 400);
+      }
+    }
+    if (url === '/api/connections/server/test' && (init.method || 'GET').toUpperCase() === 'POST') {
+      try {
+        const b = init.body ? JSON.parse(init.body) : {};
+        const srv = String(b.serverUrl || '').trim().replace(/\/$/, '');
+        if (!srv) return jsonResp({ error: 'Enter your backend HTTPS URL first.' }, 400);
+        const r = await origFetch(`${srv}/api/health`);
+        if (!r.ok) return jsonResp({ error: `Server returned HTTP ${r.status}` }, 400);
+        const d = await r.json();
+        const cur = loadCfg();
+        cur.serverUrl = srv;
+        if (b.adminToken) cur.adminToken = b.adminToken.trim();
+        saveCfg(cur);
+        return jsonResp({ ok: true, health: d, connections: maskedCfg() });
+      } catch (e) {
+        return jsonResp({ error: e.message || 'Could not reach backend server URL.' }, 500);
+      }
+    }
+
+    // If a live remote backend URL is connected, forward ALL normal API calls to it!
+    if (cfgNow.serverUrl) {
+      const hdrs = { ...(init.headers || {}) };
+      if (cfgNow.adminToken) hdrs['x-relay-token'] = cfgNow.adminToken;
+      return origFetch(`${cfgNow.serverUrl}${url}`, { ...init, headers: hdrs });
+    }
 
     const method = (init.method || 'GET').toUpperCase();
     const body = init.body ? JSON.parse(init.body) : {};
@@ -184,6 +364,16 @@
           if (nativeState === 'granted' || nativeState === 'denied') p.status = nativeState;
         }
       }
+      const cLive = loadCfg();
+      const tgLive = Boolean(cLive.telegramToken);
+      state.adapters.telegram = { id: 'telegram', configured: tgLive, mode: tgLive ? 'live' : 'local' };
+      const tgP = state.platforms.find((x) => x.id === 'telegram');
+      if (tgP) {
+        tgP.status = tgLive ? 'live' : 'demo';
+        if (cLive.telegramBotUsername) tgP.handle = cLive.telegramBotUsername;
+      }
+      state.env = { platforms: { telegram: tgLive }, hasGeminiKey: Boolean(cLive.geminiKey), serverUrl: cLive.serverUrl || '' };
+      state.liveConnections = maskedCfg();
       return jsonResp(state);
     }
 
@@ -201,6 +391,7 @@
         if (window.RelayNative?.showNotification) {
           window.RelayNative.showNotification('Relay PAUSED', `Kill switch engaged. Halted ${count} rules & queued posts.`);
         }
+        tgLiveSend(`⛔ Relay PAUSED — Kill switch engaged. Halted ${count} rules & queued posts.`).catch(() => {});
       } else {
         state.agent.resumedAt = nowIso();
         state.agent.haltedQueueCount = 0;
@@ -249,6 +440,16 @@
         m.replySent = body.text || m.suggestedReply || 'Sent from Relay';
         m.status = 'replied';
         m.repliedAt = nowIso();
+        if (m.platform === 'telegram' && loadCfg().telegramToken) {
+          const cid = m.chatId || loadCfg().telegramChatId;
+          if (cid) {
+            await origFetch(`https://api.telegram.org/bot${loadCfg().telegramToken}/sendMessage`, {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ chat_id: cid, text: m.replySent }),
+            }).catch(() => {});
+          }
+        }
       }
       m.read = true;
       save();
@@ -271,7 +472,14 @@
       if (postM[2] === 'delete') state.posts.splice(idx, 1);
       else if (postM[2] === 'repurpose') state.posts[idx].variants = repurpose(state.posts[idx].title, state.posts[idx].caption, state.posts[idx].platforms);
       else if (!state.agent.enabled) return jsonResp({ error: 'Kill Switch is OFF. Resume the agent before publishing.' }, 409);
-      else { state.posts[idx].status = 'published'; state.posts[idx].publishedAt = nowIso(); }
+      else {
+        const post = state.posts[idx];
+        post.status = 'published';
+        post.publishedAt = nowIso();
+        if (post.platforms.includes('telegram') && loadCfg().telegramToken && loadCfg().telegramChatId) {
+          await tgLiveSend(post.variants?.telegram || post.caption).catch(() => {});
+        }
+      }
       save();
       return jsonResp({ ok: true });
     }
@@ -378,7 +586,15 @@
         pl.tracks.push({ id: uid('trk'), title: text.replace(/^(add|queue)\s+/i, '').split(/\s+to\s+/i)[0] || 'New Track', artist: 'Relay Chat', duration: '3:20', addedBy: 'agent' });
         reply = `Added track to **${pl.title}** (YouTube & YT Music bridge).`;
       } else {
-        reply = 'Got it! Try: *"Daily digest"*, *"Draft a post about my studio"*, *"Add Rainy Keys to my Focus playlist"*, *"Request microphone permission"*, or *"Turn off agent"*.';
+        if (loadCfg().geminiKey) {
+          try {
+            reply = (await geminiLiveChat(text)) || 'No reply from Gemini.';
+          } catch (e) {
+            reply = `Gemini error: ${e.message}`;
+          }
+        } else {
+          reply = 'Got it! Try: *"Daily digest"*, *"Draft a post about my studio"*, *"Add Rainy Keys to my Focus playlist"*, *"Request microphone permission"*, or *"Turn off agent"*.\n\nTip: Add your **Gemini API key** in **Permissions & Safety → Connect Real Accounts** for full AI chat!';
+        }
       }
       const assistantMsg = { id: uid('chat'), role: 'assistant', text: reply, meta, timestamp: nowIso() };
       state.chat.push(assistantMsg);
