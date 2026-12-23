@@ -1,0 +1,28 @@
+{
+  "expo": {
+    "name": "Relay Agent",
+    "slug": "relay-agent",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "splash": {
+      "backgroundColor": "#FAF9F6"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSMicrophoneUsageDescription": "Relay uses the microphone only when you tap voice command in Personal Chat.",
+        "NSCameraUsageDescription": "Relay uses the camera when you attach media to Content Studio drafts.",
+        "NSLocationWhenInUseUsageDescription": "Relay optionally uses location to detect your local timezone for quiet hours."
+      }
+    },
+    "android": {
+      "permissions": [
+        "RECORD_AUDIO",
+        "CAMERA",
+        "POST_NOTIFICATIONS",
+        "ACCESS_COARSE_LOCATION"
+      ]
+    }
+  }
+}

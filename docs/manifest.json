@@ -1,0 +1,19 @@
+{
+  "name": "Relay — Personal Social Media Agent",
+  "short_name": "Relay",
+  "description": "Autopilot agent for WhatsApp, Instagram, Facebook, YouTube, YouTube Music, and Telegram with personal chat, device permissions, and one-tap kill switch.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#FAF9F6",
+  "theme_color": "#0F766E",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "assets/icon.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+# Secrets & local runtime data
+.env
+data/state.json
+data/state.json.tmp
+data/uploads/
+*.jks
+*.keystore
+
+# Dependencies & build outputs
+node_modules/
+mobile/node_modules/
+mobile/.expo/
+android-apk/build/
+*.apk
+*.idsig
+*.zip
+.DS_Store

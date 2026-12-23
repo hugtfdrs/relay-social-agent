@@ -1,0 +1,14 @@
+{
+  "name": "relay-social-agent",
+  "version": "1.0.0",
+  "description": "Personal multi-platform autopilot social media agent for WhatsApp, Instagram, Facebook, YouTube, YouTube Music, and Telegram — with PWA, Telegram bot, and Expo mobile companion.",
+  "type": "module",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js",
+    "bot": "node bot/telegram-bot.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
