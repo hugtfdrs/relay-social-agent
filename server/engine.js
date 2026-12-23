@@ -299,10 +299,13 @@ async function callExternalLLM(userText, contextSummary) {
 
   if (provider === 'gemini' && process.env.GEMINI_API_KEY) {
     const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${process.env.GEMINI_API_KEY}`;
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
     const res = await fetch(url, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: {
+        'content-type': 'application/json',
+        'x-goog-api-key': process.env.GEMINI_API_KEY,
+      },
       body: JSON.stringify({
         contents: [{ role: 'user', parts: [{ text: `${systemPrompt}\n\nUser: ${userText}` }] }],
       }),
@@ -311,6 +314,8 @@ async function callExternalLLM(userText, contextSummary) {
       const data = await res.json();
       return data.candidates?.[0]?.content?.parts?.[0]?.text || null;
     }
+    const errText = await res.text().catch(() => '');
+    console.warn(`[gemini] API returned HTTP ${res.status}: ${errText.slice(0, 200)}`);
   }
 
   if (provider === 'openai' && process.env.OPENAI_API_KEY) {
